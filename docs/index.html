@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BattTray — Ultra-Lightweight Windows 11 Peripheral Battery Tray (~1.6 MB RAM)</title>
+  <meta name="description" content="Pure native Win32 Windows 11 system tray battery monitor for wireless mice, keyboards, headsets, and controllers. ~1.6 MB RAM, 49 KB executable, zero Electron, zero overlays." />
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --bg-elev: #121722;
+      --card: rgba(22, 28, 40, 0.72);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #eef2f8;
+      --muted: #93a1b8;
+      --emerald: #4cd18a;
+      --amber: #f7b234;
+      --coral: #f85c5c;
+      --sky: #4da6ff;
+      --radius: 14px;
+      --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      --sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(76, 209, 138, 0.11), transparent 60%),
+        radial-gradient(800px 480px at 85% 5%, rgba(77, 166, 255, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--sky); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Navbar */
+    .nav {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(18px) saturate(140%);
+      background: rgba(11, 14, 20, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1120px; margin: 0 auto; padding: 14px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem;
+      color: var(--text); text-decoration: none !important;
+    }
+    .brand-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 12px rgba(76, 209, 138, 0.75);
+    }
+    .nav-links { display: flex; gap: 22px; font-size: 0.9rem; color: var(--muted); }
+    .nav-links a { color: var(--muted); transition: color .15s; }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 9px 16px; border-radius: 10px; font-weight: 600; font-size: 0.9rem;
+      border: 1px solid var(--border-strong); background: rgba(255,255,255,0.05);
+      color: var(--text); cursor: pointer; transition: all .15s ease; text-decoration: none !important;
+    }
+    .btn:hover { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.25); transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #3ac97f, #27a768);
+      border-color: rgba(76, 209, 138, 0.5); color: #06150d;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Hero */
+    .hero { padding: 72px 0 48px; text-align: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      background: rgba(76, 209, 138, 0.1); border: 1px solid rgba(76, 209, 138, 0.28);
+      color: var(--emerald); margin-bottom: 22px;
+    }
+    h1 {
+      font-size: clamp(2.2rem, 5vw, 3.6rem); font-weight: 800; letter-spacing: -0.03em;
+      line-height: 1.1; max-width: 820px; margin: 0 auto 18px;
+    }
+    .grad {
+      background: linear-gradient(90deg, #ffffff 10%, #7ee8b2 60%, #6cb8ff 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero-sub {
+      color: var(--muted); font-size: 1.1rem; max-width: 660px; margin: 0 auto 28px;
+    }
+    .hero-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-bottom: 48px; }
+
+    /* Stat strip */
+    .stats {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 48px;
+    }
+    .stat {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 16px; text-align: center; backdrop-filter: blur(12px);
+    }
+    .stat-val { font-size: 1.65rem; font-weight: 800; letter-spacing: -0.02em; }
+    .stat-val.green { color: var(--emerald); }
+    .stat-val.blue { color: var(--sky); }
+    .stat-label { font-size: 0.82rem; color: var(--muted); margin-top: 3px; }
+
+    /* Interactive Taskbar Demo */
+    .demo-shell {
+      background: linear-gradient(160deg, #121a2a 0%, #0d1320 100%);
+      border: 1px solid var(--border-strong); border-radius: 18px;
+      overflow: visible; position: relative;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+      margin-bottom: 64px;
+    }
+    .demo-wallpaper {
+      padding: 28px 28px 96px;
+      background:
+        radial-gradient(460px 220px at 78% 65%, rgba(76, 209, 138, 0.14), transparent 70%),
+        radial-gradient(500px 260px at 22% 30%, rgba(77, 166, 255, 0.14), transparent 70%);
+      border-radius: 18px 18px 0 0;
+      text-align: left;
+    }
+    .demo-header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+      margin-bottom: 18px;
+    }
+    .demo-title { font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+    .demo-hint { font-size: 0.84rem; color: var(--muted); }
+    .demo-controls {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    }
+    .chip {
+      padding: 7px 12px; border-radius: 9px; font-size: 0.82rem; font-weight: 600;
+      border: 1px solid var(--border-strong); background: rgba(255,255,255,0.06);
+      color: var(--text); cursor: pointer; transition: all .15s;
+    }
+    .chip:hover { background: rgba(255,255,255,0.12); }
+    .chip.active { background: rgba(76, 209, 138, 0.18); border-color: rgba(76, 209, 138, 0.55); color: #b6f5d4; }
+    .slider-wrap {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 9px; font-size: 0.82rem; color: var(--muted);
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+    }
+    .slider-wrap input[type="range"] { width: 96px; accent-color: var(--emerald); cursor: pointer; }
+
+    /* Authentic Windows 11 Taskbar */
+    .taskbar {
+      position: relative;
+      display: flex; align-items: center; justify-content: space-between;
+      height: 52px; padding: 0 16px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+      border-radius: 0 0 18px 18px;
+      background: rgba(24, 29, 39, 0.92);
+      backdrop-filter: blur(22px);
+      transition: background .2s, color .2s;
+    }
+    .taskbar.light {
+      background: rgba(235, 240, 248, 0.95);
+      border-top-color: rgba(0, 0, 0, 0.1);
+      color: #1c1e21;
+    }
+    .tb-center { display: flex; align-items: center; gap: 10px; margin: 0 auto; }
+    .tb-win {
+      width: 28px; height: 28px; border-radius: 6px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 5px;
+      background: rgba(255,255,255,0.06);
+    }
+    .tb-win span { background: #4da6ff; border-radius: 1px; }
+    .tb-search {
+      height: 28px; width: 150px; border-radius: 999px;
+      background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.08);
+      display: flex; align-items: center; padding: 0 11px; font-size: 0.76rem; color: var(--muted);
+    }
+    .taskbar.light .tb-search { background: rgba(0,0,0,0.05); border-color: rgba(0,0,0,0.08); color: #555; }
+
+    .tb-tray { display: flex; align-items: center; gap: 4px; position: relative; }
+    .tray-btn {
+      position: relative;
+      width: 34px; height: 36px; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background .12s;
+    }
+    .tray-btn:hover { background: rgba(255,255,255,0.10); }
+    .taskbar.light .tray-btn:hover { background: rgba(0,0,0,0.07); }
+    .tray-divider { width: 1px; height: 20px; background: rgba(255,255,255,0.12); margin: 0 4px; }
+    .taskbar.light .tray-divider { background: rgba(0,0,0,0.12); }
+    .tb-clock {
+      text-align: right; font-size: 0.72rem; line-height: 1.25; padding: 0 8px;
+      color: var(--text);
+    }
+    .taskbar.light .tb-clock { color: #1c1e21; }
+
+    /* Native Windows 11 Hover Tooltip */
+    .win-tooltip {
+      position: absolute; bottom: 48px; left: 50%; transform: translateX(-50%) translateY(4px);
+      width: 248px; padding: 10px 12px; border-radius: 9px;
+      background: #202531; border: 1px solid rgba(255,255,255,0.15);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+      color: #f3f6fc; font-size: 0.77rem; line-height: 1.48; text-align: left;
+      pointer-events: none; opacity: 0; transition: opacity .14s, transform .14s;
+      z-index: 50; white-space: pre-line; font-family: var(--sans);
+    }
+    .taskbar.light .win-tooltip {
+      background: #f9fafc; border-color: rgba(0,0,0,0.14); color: #1c1e21;
+      box-shadow: 0 12px 28px rgba(0,0,0,0.18);
+    }
+    .tray-btn:hover .win-tooltip, .tray-btn.pinned-tip .win-tooltip {
+      opacity: 1; transform: translateX(-50%) translateY(0);
+    }
+
+    /* Sections */
+    section { padding: 48px 0; }
+    .sec-head { margin-bottom: 26px; }
+    .sec-kicker {
+      font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.12em;
+      color: var(--emerald); font-weight: 700; margin-bottom: 6px;
+    }
+    h2 { font-size: clamp(1.5rem, 3vw, 2.1rem); font-weight: 800; letter-spacing: -0.02em; }
+    .sec-sub { color: var(--muted); margin-top: 6px; max-width: 680px; }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 22px; backdrop-filter: blur(10px);
+    }
+    .card h3 { font-size: 1.04rem; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+    .card p { font-size: 0.9rem; color: var(--muted); }
+    .badge {
+      font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+      background: rgba(77, 166, 255, 0.14); color: #8ec7ff; font-family: var(--mono);
+    }
+    .badge.green { background: rgba(76, 209, 138, 0.14); color: #7ee8b2; }
+
+    /* Benchmark Bars */
+    .bench-row { margin-bottom: 20px; }
+    .bench-meta { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 7px; }
+    .bench-track { height: 14px; border-radius: 999px; background: rgba(255,255,255,0.06); overflow: hidden; }
+    .bench-fill { height: 100%; border-radius: 999px; }
+    .bench-fill.ours { width: 1.5%; min-width: 14px; background: linear-gradient(90deg, #4cd18a, #2ecc71); }
+    .bench-fill.theirs { width: 100%; background: linear-gradient(90deg, #e05252, #b83232); }
+
+    /* Protocol Table */
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 13px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); background: rgba(255,255,255,0.02); }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: var(--mono); font-size: 0.82rem;
+      background: rgba(255,255,255,0.07); padding: 2px 6px; border-radius: 5px; color: #c9e3ff;
+    }
+
+    /* Code blocks */
+    pre {
+      background: #0d1118; border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px 20px; overflow-x: auto; font-family: var(--mono); font-size: 0.84rem;
+      color: #d7e2f1; position: relative; line-height: 1.65;
+    }
+    .copy-btn {
+      position: absolute; top: 10px; right: 10px;
+      padding: 5px 10px; border-radius: 7px; font-size: 0.76rem; font-weight: 600;
+      border: 1px solid var(--border-strong); background: rgba(255,255,255,0.07);
+      color: var(--text); cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255,255,255,0.14); }
+
+    footer {
+      border-top: 1px solid var(--border); padding: 36px 0 54px; margin-top: 32px;
+      color: var(--muted); font-size: 0.88rem;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px;
+    }
+
+    @media (max-width: 860px) {
+      .stats, .grid-3, .grid-2 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+      .tb-search { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#">
+      <span class="brand-dot"></span>
+      <span>BattTray</span>
+    </a>
+    <div class="nav-links">
+      <a href="#demo">Live Taskbar Demo</a>
+      <a href="#benchmark">RAM Benchmark</a>
+      <a href="#protocols">Hardware Protocols</a>
+      <a href="#build">Build &amp; Docs</a>
+    </div>
+    <a class="btn" href="https://github.com/madjyx/BattTray" target="_blank" rel="noopener">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.1c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.66.79.55A11.52 11.52 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<main class="container">
+
+  <!-- HERO -->
+  <header class="hero">
+    <div class="pill">Pure Win32 · ~1.6 MB RAM · 49 KB Binary · Zero Electron</div>
+    <h1><span class="grad">Every wireless peripheral,<br />right in your Windows 11 tray.</span></h1>
+    <p class="hero-sub">
+      Real-time battery health, estimated hours remaining, capacity, and live cell voltage for your mouse, keyboard, headset, and controller — without burning 150 MB of RAM or disturbing fullscreen games.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="#build">Build in 1 Second</a>
+      <a class="btn" href="#demo">Try Live Taskbar Demo</a>
+      <a class="btn" href="https://github.com/madjyx/BattTray" target="_blank" rel="noopener">View Source on GitHub</a>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-val green">~1.6 MB</div>
+        <div class="stat-label">Idle Working Set RAM</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val blue">49 KB</div>
+        <div class="stat-label">Single Zero-Dep .EXE</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val">0.0%</div>
+        <div class="stat-label">Idle CPU Usage</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val">Zero</div>
+        <div class="stat-label">Overlays or Push Popups</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- LIVE INTERACTIVE TASKBAR DEMO -->
+  <section id="demo" style="padding-top: 0;">
+    <div class="demo-shell">
+      <div class="demo-wallpaper">
+        <div class="demo-header">
+          <div>
+            <div class="demo-title">Interactive Windows 11 Taskbar Preview</div>
+            <div class="demo-hint">Hover any peripheral icon in the taskbar below to inspect its live native tooltip.</div>
+          </div>
+          <div class="demo-controls">
+            <button class="chip" id="btnTheme">Taskbar: Dark</button>
+            <button class="chip" id="btnStyle">Style: Fluent Bar</button>
+            <button class="chip active" id="btnCtrl">Xbox Controller: Connected</button>
+            <button class="chip" id="btnChimeLow">Test Low Chime</button>
+            <button class="chip" id="btnChimeCrit">Test Critical Chime</button>
+            <label class="slider-wrap">
+              Headset %
+              <input type="range" id="headsetSlider" min="5" max="100" value="54" />
+              <span id="headsetVal" style="min-width:30px;color:#eef2f8;font-weight:700;">54%</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="taskbar" id="taskbar">
+        <div class="tb-center">
+          <div class="tb-win" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <div class="tb-search">Search</div>
+        </div>
+
+        <div class="tb-tray" id="trayArea">
+          <!-- Dynamic BattTray icons injected by JS -->
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BENCHMARK -->
+  <section id="benchmark">
+    <div class="sec-head">
+      <div class="sec-kicker">Why Native Win32 Matters</div>
+      <h2>90× lighter than Electron &amp; WebView battery hubs</h2>
+      <p class="sec-sub">
+        Checking a few USB HID and Bluetooth GATT drivers shouldn't spin up a Chromium renderer. BattTray talks directly to Windows kernel APIs on a raw Win32 message loop and trims its working set after each poll.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="bench-row">
+        <div class="bench-meta">
+          <strong>BattTray (Pure Win32 + EmptyWorkingSet)</strong>
+          <strong style="color:var(--emerald)">~1.6 MB RAM · 49 KB binary</strong>
+        </div>
+        <div class="bench-track"><div class="bench-fill ours"></div></div>
+      </div>
+      <div class="bench-row" style="margin-bottom:0;">
+        <div class="bench-meta">
+          <span style="color:var(--muted)">Typical Electron / WebView2 Battery Monitor</span>
+          <span style="color:var(--coral)">~150 MB RAM · ~90 MB install</span>
+        </div>
+        <div class="bench-track"><div class="bench-fill theirs"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section>
+    <div class="sec-head">
+      <div class="sec-kicker">Crafted for Gamers</div>
+      <h2>Zero disturbance, maximum visibility</h2>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Dynamic Auto-Discovery <span class="badge green">Live</span></h3>
+        <p>Listens to <code>RegisterDeviceNotificationW</code> for HID &amp; Bluetooth arrival/removal. Turn on a controller or earbuds and its icon pops onto the taskbar within ~1.5s; turn it off and it disappears cleanly.</p>
+      </div>
+      <div class="card">
+        <h3>Warm Bell Chime Only <span class="badge">Audio</span></h3>
+        <p>Zero overlays, zero Windows toasts, zero focus steal. Synthesizes a gentle E5→B4 bell chime in memory via <code>winmm.dll</code> with threshold hysteresis so it alerts once and never spams.</p>
+      </div>
+      <div class="card">
+        <h3>Windows 11 Auto-Pin <span class="badge">Native</span></h3>
+        <p>Automatically promotes discovered icons out of the <code>^</code> overflow tray (<code>IsPromoted = 1</code>) and supports one-click <strong>Start with Windows</strong> right from the native context menu.</p>
+      </div>
+      <div class="card">
+        <h3>4× Supersampled Icons</h3>
+        <p>Procedural SDF silhouettes (Mouse, Keyboard, Headset, Controller, Earbuds, Generic) rasterized into premultiplied 32-bit BGRA DIBs — razor-sharp at every DPI on both dark and light taskbars.</p>
+      </div>
+      <div class="card">
+        <h3>Smart Hours &amp; Health</h3>
+        <p>Blends each peripheral's rated battery capacity with your real-time session discharge rate, preserves last-known percentage while a 2.4GHz mouse sleeps, and displays live cell voltage where available.</p>
+      </div>
+      <div class="card">
+        <h3>Synapse-Safe 4ms Polling</h3>
+        <p>Razer 2.4GHz queries open the mouse feature collection with <code>dwDesiredAccess = 0</code> and fast-poll every 4ms so 30Hz Razer Chroma RGB frames never clobber the battery response.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SUPPORTED PROTOCOLS -->
+  <section id="protocols">
+    <div class="sec-head">
+      <div class="sec-kicker">Hardware Telemetry</div>
+      <h2>Supported protocols &amp; auto-deduplication</h2>
+      <p class="sec-sub">Multi-transport devices (such as dual-mode 2.4GHz + BLE mice or BLE + XInput controllers) are automatically deduplicated into a single icon preferring exact 0–100% telemetry.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Protocol</th>
+            <th>Transport</th>
+            <th>Live Telemetry</th>
+            <th>Verified / Compatible Examples</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Bluetooth LE &amp; Classic</strong></td>
+            <td><code>GUID_BATT_SVC</code> + <code>CfgMgr32</code></td>
+            <td>Exact 0–100%, live <code>IsConnected</code></td>
+            <td>Xbox Wireless Controller, AirPods, Sony WH/WF, BLE mice &amp; keyboards</td>
+          </tr>
+          <tr>
+            <td><strong>Razer Wireless HID</strong></td>
+            <td>USB 2.4GHz (<code>VID_1532</code>)</td>
+            <td>90B Feature Report <code>0x07/0x80</code> &amp; <code>0x84</code></td>
+            <td>Razer Basilisk V3 X HyperSpeed, Viper, DeathAdder, Naga</td>
+          </tr>
+          <tr>
+            <td><strong>Logitech HID++ 2.0</strong></td>
+            <td>BLE / LIGHTSPEED / Bolt / USB</td>
+            <td><code>0x1004</code> Unified Battery &amp; charging state</td>
+            <td>Logitech G515 LS TKL, G Pro X Superlight, G915, MX Master</td>
+          </tr>
+          <tr>
+            <td><strong>HyperX HP-Era Wireless</strong></td>
+            <td>USB 2.4GHz (<code>03F0</code> / <code>0951</code>)</td>
+            <td><code>0x66</code> cmds: online, exact %, <strong>live mV</strong>, charging</td>
+            <td>HyperX Cloud II Core Wireless, Cloud III, Cloud Alpha Wireless</td>
+          </tr>
+          <tr>
+            <td><strong>XInput Fallback</strong></td>
+            <td><code>xinput1_4.dll</code></td>
+            <td>Battery tier + Alkaline / NiMH chemistry</td>
+            <td>Xbox controllers on 2.4GHz Xbox Wireless USB Adapter</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- BUILD & DOCS -->
+  <section id="build">
+    <div class="sec-head">
+      <div class="sec-kicker">Zero-Dependency Build</div>
+      <h2>Compile &amp; run in one second</h2>
+      <p class="sec-sub">No Visual Studio, Node.js, or external SDK required — compiles directly with the built-in Windows 64-bit C# compiler (<code>csc.exe</code>).</p>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <h3 style="margin-bottom:10px;font-size:1rem;">Quick Start (PowerShell)</h3>
+        <pre><button class="copy-btn" data-copy="git clone https://github.com/madjyx/BattTray.git&#10;cd BattTray&#10;.\build.ps1&#10;.\BattTray.exe">Copy</button>git clone https://github.com/madjyx/BattTray.git
+cd BattTray
+.\build.ps1
+.\BattTray.exe</pre>
+
+        <h3 style="margin:20px 0 10px;font-size:1rem;">CLI Hardware Diagnostic Dump</h3>
+        <pre><button class="copy-btn" data-copy=".\BattTray.exe --dump status.txt&#10;Get-Content status.txt">Copy</button>.\BattTray.exe --dump status.txt
+Get-Content status.txt</pre>
+      </div>
+
+      <div>
+        <h3 style="margin-bottom:10px;font-size:1rem;">Configuration (<code>batttray.ini</code>)</h3>
+        <pre>NumberMode=0       # 0 = Fluent Bar, 1 = Compact %
+ChimeEnabled=1     # 1 = Soft bell chime, 0 = Muted
+LowThreshold=20    # Alert at 10, 15, 20, or 25%
+AutoPin=1          # Auto-pin icons on Win11 taskbar
+HideSleeping=0     # 0 = Dim asleep dongles, 1 = Hide</pre>
+
+        <h3 style="margin:20px 0 10px;font-size:1rem;">Project Structure</h3>
+        <pre>NativeWin32.cs     # Win32, SetupAPI, HID, WinMM, XInput
+DeviceReaders.cs   # Dynamic discovery &amp; drain estimator
+TrayIcons.cs       # 4x supersampled SDF Fluent HICONs
+ChimeAudio.cs      # In-memory 44.1 kHz bell synthesizer
+Program.cs         # Message loop, tray lifecycle, config</pre>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div><strong>BattTray</strong> · MIT License · Pure Native Win32</div>
+    <div>Built by <a href="https://github.com/madjyx" target="_blank" rel="noopener">Zvonimir Mađarac (@madjyx)</a></div>
+  </footer>
+
+</main>
+
+<script>
+  // Interactive Windows 11 Taskbar Simulator + Real Web Audio Chime matching ChimeAudio.cs
+  const state = {
+    light: false,
+    numberMode: false,
+    controllerOn: true,
+    devices: [
+      { id: 'mouse', kind: 'mouse', name: 'Razer Basilisk V3 X HS', transport: '2.4GHz', pct: 65, cap: '1x AA (2800 mAh / 285h)', rated: 285, volt: 0 },
+      { id: 'kbd', kind: 'keyboard', name: 'Logitech G515 LS TKL', transport: 'BLE', pct: 77, cap: '1500 mAh LiPo (~36h RGB)', rated: 36, volt: 0 },
+      { id: 'headset', kind: 'headset', name: 'HyperX Cloud II Core', transport: '2.4GHz', pct: 54, cap: '1500 mAh (~80h)', rated: 80, volt: 3.81 },
+      { id: 'ctrl', kind: 'controller', name: 'Xbox Wireless Controller', transport: 'BLE', pct: 53, cap: '2x AA (~2800 mAh / 40h)', rated: 40, volt: 0 }
+    ]
+  };
+
+  function battColor(pct, light) {
+    if (pct <= 15) return light ? '#d22d2d' : '#f85c5c';
+    if (pct <= 30) return light ? '#d48200' : '#f7b234';
+    return light ? '#10893e' : '#4cd18a';
+  }
+
+  function healthText(pct) {
+    if (pct > 70) return 'Optimal';
+    if (pct > 35) return 'Good';
+    if (pct > 20) return 'Fair';
+    if (pct > 10) return 'Low';
+    return 'Critical';
+  }
+
+  function glyphSvg(d, light, numberMode) {
+    const ink = light ? '#1c1e21' : '#f2f4f8';
+    const track = light ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.24)';
+    const acc = battColor(d.pct, light);
+    const barW = Math.max(2, (20 * d.pct) / 100);
+
+    let top = '';
+    if (numberMode) {
+      top = `<text x="12" y="14.5" text-anchor="middle" fill="${ink}" font-family="Segoe UI, sans-serif" font-weight="700" font-size="11">${d.pct}</text>`;
+    } else if (d.kind === 'mouse') {
+      top = `<rect x="6.5" y="2.2" width="11" height="14.6" rx="5.5" fill="none" stroke="${ink}" stroke-width="1.8"/>
+             <line x1="12" y1="5.2" x2="12" y2="8.4" stroke="${ink}" stroke-width="1.8" stroke-linecap="round"/>`;
+    } else if (d.kind === 'keyboard') {
+      top = `<rect x="2.2" y="4.2" width="19.6" height="11.6" rx="2.3" fill="none" stroke="${ink}" stroke-width="1.7"/>
+             <circle cx="6.2" cy="8.2" r="1.05" fill="${ink}"/><circle cx="10.1" cy="8.2" r="1.05" fill="${ink}"/>
+             <circle cx="13.9" cy="8.2" r="1.05" fill="${ink}"/><circle cx="17.8" cy="8.2" r="1.05" fill="${ink}"/>
+             <rect x="7.2" y="11.6" width="9.6" height="1.7" rx="0.8" fill="${ink}"/>`;
+    } else if (d.kind === 'headset') {
+      top = `<path d="M4.2 12.2 A7.8 7.8 0 0 1 19.8 12.2" fill="none" stroke="${ink}" stroke-width="1.8" stroke-linecap="round"/>
+             <rect x="3" y="9.8" width="4" height="6.8" rx="1.8" fill="${ink}"/>
+             <rect x="17" y="9.8" width="4" height="6.8" rx="1.8" fill="${ink}"/>`;
+    } else {
+      top = `<path d="M5.5 7.2 C4.2 7.2 3.2 12.5 3.6 15.2 C4 16.9 6.1 16.8 7.2 15.1 L8.6 13.2 H15.4 L16.8 15.1 C17.9 16.8 20 16.9 20.4 15.2 C20.8 12.5 19.8 7.2 18.5 7.2 C16.6 6.5 15 6.8 14 7.2 H10 C9 6.8 7.4 6.5 5.5 7.2 Z" fill="none" stroke="${ink}" stroke-width="1.65" stroke-linejoin="round"/>
+             <path d="M7.8 9.2 V11.8 M6.5 10.5 H9.1" stroke="${ink}" stroke-width="1.35" stroke-linecap="round"/>
+             <circle cx="15.5" cy="9.6" r="0.95" fill="${ink}"/><circle cx="17.1" cy="11.1" r="0.95" fill="${ink}"/>`;
+    }
+
+    return `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      ${top}
+      <rect x="2" y="19.6" width="20" height="3.1" rx="1.55" fill="${track}"/>
+      <rect x="2" y="19.6" width="${barW.toFixed(1)}" height="3.1" rx="1.55" fill="${acc}"/>
+    </svg>`;
+  }
+
+  function renderTray() {
+    const tb = document.getElementById('taskbar');
+    tb.classList.toggle('light', state.light);
+    const area = document.getElementById('trayArea');
+    const ink = state.light ? '#1c1e21' : '#e8edf5';
+
+    const visible = state.devices.filter(d => d.id !== 'ctrl' || state.controllerOn);
+    let html = '';
+    for (const d of visible) {
+      const hrs = Math.max(1, Math.round((d.pct / 100) * d.rated));
+      const capLine = d.volt > 0 ? `Cap: ${d.cap} | ${d.volt.toFixed(2)}V` : `Cap: ${d.cap}`;
+      const tip = `${d.name} (${d.transport})\nBattery: ${d.pct}%  |  ~${hrs}h left\n${capLine}\nHealth: ${healthText(d.pct)}`;
+      html += `<div class="tray-btn" title="">
+        ${glyphSvg(d, state.light, state.numberMode)}
+        <div class="win-tooltip">${tip}</div>
+      </div>`;
+    }
+
+    // Native Windows icons next to BattTray for authentic context (Ethernet + Mic + Clock)
+    html += `<div class="tray-divider"></div>
+      <div class="tray-btn" aria-label="Ethernet">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="${ink}" stroke-width="1.8">
+          <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>
+        </svg>
+      </div>
+      <div class="tray-btn" aria-label="Audio">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="${ink}" stroke-width="1.8" stroke-linecap="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+        </svg>
+      </div>
+      <div class="tb-clock">21:05<br/>26.12.2026</div>`;
+
+    area.innerHTML = html;
+  }
+
+  // Exact Web Audio synthesis of ChimeAudio.cs (E5 -> B4 low chime, G5 -> E5 -> B4 critical)
+  let audioCtx = null;
+  function playChime(notes) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    for (const [freq, start, dur, amp] of notes) {
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const g1 = audioCtx.createGain();
+      const g2 = audioCtx.createGain();
+      osc1.type = 'sine'; osc1.frequency.setValueAtTime(freq, now + start);
+      osc2.type = 'sine'; osc2.frequency.setValueAtTime(freq * 2, now + start);
+      g1.gain.setValueAtTime(0.0001, now + start);
+      g1.gain.linearRampToValueAtTime(amp * 0.76, now + start + 0.008);
+      g1.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+      g2.gain.setValueAtTime(0.0001, now + start);
+      g2.gain.linearRampToValueAtTime(amp * 0.18, now + start + 0.008);
+      g2.gain.exponentialRampToValueAtTime(0.0001, now + start + dur * 0.7);
+      osc1.connect(g1).connect(audioCtx.destination);
+      osc2.connect(g2).connect(audioCtx.destination);
+      osc1.start(now + start); osc1.stop(now + start + dur + 0.05);
+      osc2.start(now + start); osc2.stop(now + start + dur + 0.05);
+    }
+  }
+
+  document.getElementById('btnTheme').onclick = (e) => {
+    state.light = !state.light;
+    e.target.textContent = 'Taskbar: ' + (state.light ? 'Light' : 'Dark');
+    renderTray();
+  };
+  document.getElementById('btnStyle').onclick = (e) => {
+    state.numberMode = !state.numberMode;
+    e.target.textContent = 'Style: ' + (state.numberMode ? 'Compact %' : 'Fluent Bar');
+    renderTray();
+  };
+  document.getElementById('btnCtrl').onclick = (e) => {
+    state.controllerOn = !state.controllerOn;
+    e.target.classList.toggle('active', state.controllerOn);
+    e.target.textContent = 'Xbox Controller: ' + (state.controllerOn ? 'Connected' : 'Off');
+    renderTray();
+  };
+  document.getElementById('btnChimeLow').onclick = () => playChime([[659.25, 0, 0.36, 0.22], [493.88, 0.16, 0.54, 0.20]]);
+  document.getElementById('btnChimeCrit').onclick = () => playChime([[783.99, 0, 0.30, 0.24], [659.25, 0.14, 0.34, 0.22], [493.88, 0.28, 0.58, 0.22]]);
+
+  document.getElementById('headsetSlider').oninput = (e) => {
+    const val = parseInt(e.target.value, 10);
+    document.getElementById('headsetVal').textContent = val + '%';
+    const hs = state.devices.find(d => d.id === 'headset');
+    hs.pct = val;
+    hs.volt = 3.40 + (val / 100) * 0.78;
+    renderTray();
+  };
+
+  document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.onclick = () => {
+      navigator.clipboard.writeText(btn.dataset.copy);
+      const orig = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(() => btn.textContent = orig, 1400);
+    };
+  });
+
+  renderTray();
+</script>
+</body>
+</html>
