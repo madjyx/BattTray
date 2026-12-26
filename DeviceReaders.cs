@@ -230,7 +230,16 @@ namespace BattTray
             // 3. Dynamic HyperX wireless headsets (VID 0x03F0 / 0x0951, UP=0xFF13, 0x66 protocol)
             ScanHyperXDevices(tracked, present, hidPaths);
 
-            // 4. Universal Bluetooth LE & Classic battery devices (Xbox Controller, BT headsets,
+            // 4. Sony PlayStation controllers (DualSense / DualSense Edge / DualShock 4 over USB & BT HID)
+            ScanPlayStationControllers(tracked, present, hidPaths, btDevices, claimedBtKeys);
+
+            // 5. SteelSeries wireless headsets (VID 0x1038, Arctis Nova 0xB0 & Classic Arctis 0x06/0x18)
+            ScanSteelSeriesDevices(tracked, present, hidPaths);
+
+            // 6. Corsair wireless peripherals (VID 0x1B1C, Void/HS70 0xC9/0x64 & Bragi/Slipstream 0x08/0x02/0x0F)
+            ScanCorsairDevices(tracked, present, hidPaths);
+
+            // 7. Universal Bluetooth LE & Classic battery devices (Xbox Controller, BT headsets,
             //    earbuds, BT mice, BT keyboards, styluses, anything reporting Windows BT battery!)
             bool hasBtController = false;
             foreach (var bt in btDevices)
@@ -366,10 +375,40 @@ namespace BattTray
                 hrs = 40.0;
                 return;
             }
+            if (n.Contains("dualsense edge"))
+            {
+                cap = "1050 mAh Li-Ion (~6h)";
+                hrs = 6.0;
+                return;
+            }
             if (n.Contains("dualsense"))
             {
                 cap = "1560 mAh Li-Ion (~12h)";
                 hrs = 12.0;
+                return;
+            }
+            if (n.Contains("dualshock"))
+            {
+                cap = "1000 mAh Li-Ion (~8h)";
+                hrs = 8.0;
+                return;
+            }
+            if (n.Contains("arctis nova"))
+            {
+                cap = "Li-Ion (~38h)";
+                hrs = 38.0;
+                return;
+            }
+            if (n.Contains("arctis"))
+            {
+                cap = "Li-Ion (~24h)";
+                hrs = 24.0;
+                return;
+            }
+            if (n.Contains("virtuoso") || n.Contains("hs80") || n.Contains("void"))
+            {
+                cap = "Li-Ion (~20h)";
+                hrs = 20.0;
                 return;
             }
 
@@ -843,6 +882,301 @@ namespace BattTray
         }
 
         // -----------------------------------------------------------------
+        // Sony PlayStation Controllers (VID 0x054C: DualSense & DualShock 4)
+        // -----------------------------------------------------------------
+        private static void ScanPlayStationControllers(Dictionary<string, PeripheralState> tracked, HashSet<string> present,
+            List<string> hidPaths, List<BtDevice> btDevices, HashSet<string> claimedBtKeys)
+        {
+            var seenPid = new HashSet<ushort>();
+            foreach (var path in hidPaths)
+            {
+                string up = path.ToUpperInvariant();
+                if (!up.Contains("VID_054C") && !up.Contains("VID&02054C")) continue;
+
+                using (var h = NativeWin32.CreateFile(path,
+                    NativeWin32.GENERIC_READ,
+                    NativeWin32.FILE_SHARE_READ | NativeWin32.FILE_SHARE_WRITE,
+                    IntPtr.Zero, NativeWin32.OPEN_EXISTING, NativeWin32.FILE_FLAG_OVERLAPPED, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) continue;
+                    var attr = new NativeWin32.HIDD_ATTRIBUTES { Size = Marshal.SizeOf(typeof(NativeWin32.HIDD_ATTRIBUTES)) };
+                    if (!NativeWin32.HidD_GetAttributes(h, ref attr) || attr.VendorID != 0x054C) continue;
+
+                    bool isDs5 = (attr.ProductID == 0x0CE6 || attr.ProductID == 0x0DF2);
+                    bool isDs4 = (attr.ProductID == 0x05C4 || attr.ProductID == 0x09CC || attr.ProductID == 0x0BA0);
+                    if (!isDs5 && !isDs4) continue;
+                    if (seenPid.Contains(attr.ProductID)) continue;
+
+                    IntPtr ppd;
+                    NativeWin32.HIDP_CAPS caps;
+                    if (!NativeWin32.HidD_GetPreparsedData(h, out ppd)) continue;
+                    NativeWin32.HidP_GetCaps(ppd, out caps);
+                    NativeWin32.HidD_FreePreparsedData(ppd);
+                    if (caps.InputReportByteLength < 31) continue;
+
+                    byte[] r = ReadOnlyOverlapped(h, caps.InputReportByteLength, 350);
+                    if (r == null) continue;
+
+                    int pct = -1;
+                    bool charging = false, full = false;
+                    bool isBt = false;
+
+                    if (isDs5)
+                    {
+                        byte battByte = 0;
+                        bool valid = false;
+                        if (r[0] == 0x01 && r.Length >= 54) { battByte = r[53]; valid = true; }
+                        else if (r[0] == 0x31 && r.Length >= 55) { battByte = r[54]; valid = true; isBt = true; }
+
+                        if (valid)
+                        {
+                            int raw = battByte & 0x0F;
+                            int stCode = (battByte >> 4) & 0x0F;
+                            if (stCode == 2) { full = true; pct = 100; }
+                            else
+                            {
+                                charging = (stCode == 1);
+                                pct = raw >= 10 ? 100 : Math.Min(100, raw * 10 + 5);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        byte battByte = 0;
+                        bool valid = false;
+                        if (r[0] == 0x01 && r.Length >= 31) { battByte = r[30]; valid = true; }
+                        else if (r[0] == 0x11 && r.Length >= 33) { battByte = r[32]; valid = true; isBt = true; }
+
+                        if (valid)
+                        {
+                            bool cable = (battByte & 0x10) != 0;
+                            int raw = battByte & 0x0F;
+                            if (cable)
+                            {
+                                if (raw >= 11) { full = true; pct = 100; }
+                                else { charging = true; pct = Math.Min(100, raw * 10); }
+                            }
+                            else
+                            {
+                                pct = raw >= 10 ? 100 : Math.Min(100, raw * 10 + 5);
+                            }
+                        }
+                    }
+
+                    if (pct < 0) continue;
+                    seenPid.Add(attr.ProductID);
+
+                    // Deduplicate against Windows BT entry if connected via Bluetooth
+                    foreach (var bt in btDevices)
+                    {
+                        string bn = bt.Name.ToLowerInvariant();
+                        if (bn.Contains("dualsense") || bn.Contains("dualshock") || bn.Contains("wireless controller"))
+                            claimedBtKeys.Add(bt.Key);
+                    }
+
+                    string name = attr.ProductID == 0x0DF2 ? "DualSense Edge"
+                                : isDs5 ? "Sony DualSense"
+                                : "Sony DualShock 4";
+                    string cap; double hrs;
+                    GuessSpecs(name, PeripheralKind.Controller, isBt, out cap, out hrs);
+                    string id = string.Format("sony:{0:X4}:{1:X4}", attr.VendorID, attr.ProductID);
+
+                    var st = GetOrCreate(tracked, id, PeripheralKind.Controller, name, "Controller (" + name.Replace("Sony ", "") + ")", false);
+                    st.ApplyReading(true, pct, charging, full, isBt ? "Bluetooth" : "USB", 0, hrs, cap);
+                    present.Add(id);
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // SteelSeries Wireless Headsets (VID 0x1038: Arctis Nova & Classic)
+        // -----------------------------------------------------------------
+        private static void ScanSteelSeriesDevices(Dictionary<string, PeripheralState> tracked, HashSet<string> present,
+            List<string> hidPaths)
+        {
+            var seenPid = new HashSet<ushort>();
+            foreach (var path in hidPaths)
+            {
+                string up = path.ToUpperInvariant();
+                if (!up.Contains("VID_1038")) continue;
+
+                using (var h = NativeWin32.CreateFile(path,
+                    NativeWin32.GENERIC_READ | NativeWin32.GENERIC_WRITE,
+                    NativeWin32.FILE_SHARE_READ | NativeWin32.FILE_SHARE_WRITE,
+                    IntPtr.Zero, NativeWin32.OPEN_EXISTING, NativeWin32.FILE_FLAG_OVERLAPPED, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) continue;
+                    var attr = new NativeWin32.HIDD_ATTRIBUTES { Size = Marshal.SizeOf(typeof(NativeWin32.HIDD_ATTRIBUTES)) };
+                    if (!NativeWin32.HidD_GetAttributes(h, ref attr) || attr.VendorID != 0x1038) continue;
+                    if (seenPid.Contains(attr.ProductID)) continue;
+
+                    IntPtr ppd;
+                    NativeWin32.HIDP_CAPS caps;
+                    if (!NativeWin32.HidD_GetPreparsedData(h, out ppd)) continue;
+                    NativeWin32.HidP_GetCaps(ppd, out caps);
+                    NativeWin32.HidD_FreePreparsedData(ppd);
+                    if (caps.UsagePage < 0xFF00 || caps.OutputReportByteLength < 8 || caps.InputReportByteLength < 8) continue;
+
+                    bool gotProtocol = false, online = false, charging = false, full = false;
+                    int pct = -1;
+
+                    // Protocol A: Arctis Nova series ([0x00, 0xB0])
+                    byte[] pktNova = new byte[caps.OutputReportByteLength];
+                    pktNova[0] = 0x00; pktNova[1] = 0xB0;
+                    byte[] rNova = WriteReadOverlapped(h, pktNova, caps.InputReportByteLength, 350);
+                    if (rNova != null && (rNova[0] == 0xB0 || rNova[1] == 0xB0))
+                    {
+                        int off = rNova[0] == 0xB0 ? 0 : 1;
+                        if (off + 3 < rNova.Length)
+                        {
+                            gotProtocol = true;
+                            byte conn = rNova[off + 1];
+                            byte raw = rNova[off + 2];
+                            byte chg = rNova[off + 3];
+                            if (conn != 0 || chg != 0)
+                            {
+                                online = true;
+                                charging = (chg == 1);
+                                full = (chg == 2);
+                                pct = raw <= 4 ? raw * 25 : Math.Min(100, (int)raw);
+                            }
+                        }
+                    }
+
+                    // Protocol B: Classic Arctis 7 / 9 / 1 / Pro ([0x06, 0x18])
+                    if (!gotProtocol)
+                    {
+                        byte[] pktOld = new byte[caps.OutputReportByteLength];
+                        pktOld[0] = 0x06; pktOld[1] = 0x18;
+                        byte[] rOld = WriteReadOverlapped(h, pktOld, caps.InputReportByteLength, 350);
+                        if (rOld != null && rOld[0] == 0x06 && rOld[1] == 0x18)
+                        {
+                            gotProtocol = true;
+                            if (rOld[2] > 0 && rOld[2] <= 100)
+                            {
+                                online = true;
+                                pct = rOld[2];
+                            }
+                        }
+                    }
+
+                    if (!gotProtocol) continue;
+                    seenPid.Add(attr.ProductID);
+
+                    string prod = ReadProductString(h);
+                    if (string.IsNullOrEmpty(prod)) prod = "SteelSeries Wireless";
+                    PeripheralKind kind = ClassifyKind(prod);
+                    if (kind == PeripheralKind.Generic) kind = PeripheralKind.Headset;
+                    string cap; double hrs;
+                    GuessSpecs(prod, kind, false, out cap, out hrs);
+                    string id = string.Format("steelseries:{0:X4}:{1:X4}", attr.VendorID, attr.ProductID);
+
+                    var st = GetOrCreate(tracked, id, kind, prod, MakeShortName(prod, kind), true);
+                    st.ApplyReading(online, pct, charging, full, "2.4GHz", 0, hrs, cap);
+                    present.Add(id);
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // Corsair Wireless Peripherals (VID 0x1B1C: Void/HS70 & Bragi/Slipstream)
+        // -----------------------------------------------------------------
+        private static void ScanCorsairDevices(Dictionary<string, PeripheralState> tracked, HashSet<string> present,
+            List<string> hidPaths)
+        {
+            var seenPid = new HashSet<ushort>();
+            foreach (var path in hidPaths)
+            {
+                string up = path.ToUpperInvariant();
+                if (!up.Contains("VID_1B1C")) continue;
+
+                using (var h = NativeWin32.CreateFile(path,
+                    NativeWin32.GENERIC_READ | NativeWin32.GENERIC_WRITE,
+                    NativeWin32.FILE_SHARE_READ | NativeWin32.FILE_SHARE_WRITE,
+                    IntPtr.Zero, NativeWin32.OPEN_EXISTING, NativeWin32.FILE_FLAG_OVERLAPPED, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) continue;
+                    var attr = new NativeWin32.HIDD_ATTRIBUTES { Size = Marshal.SizeOf(typeof(NativeWin32.HIDD_ATTRIBUTES)) };
+                    if (!NativeWin32.HidD_GetAttributes(h, ref attr) || attr.VendorID != 0x1B1C) continue;
+                    if (seenPid.Contains(attr.ProductID)) continue;
+
+                    IntPtr ppd;
+                    NativeWin32.HIDP_CAPS caps;
+                    if (!NativeWin32.HidD_GetPreparsedData(h, out ppd)) continue;
+                    NativeWin32.HidP_GetCaps(ppd, out caps);
+                    NativeWin32.HidD_FreePreparsedData(ppd);
+                    if (caps.UsagePage < 0xFF00 || caps.OutputReportByteLength < 4 || caps.InputReportByteLength < 5) continue;
+
+                    bool gotProtocol = false, online = false, charging = false, full = false;
+                    int pct = -1;
+
+                    // Protocol A: Corsair Void / Void Pro / Void Elite / HS70 ([0xC9, 0x64])
+                    byte[] pktVoid = new byte[caps.OutputReportByteLength];
+                    pktVoid[0] = 0xC9; pktVoid[1] = 0x64;
+                    byte[] rVoid = WriteReadOverlapped(h, pktVoid, caps.InputReportByteLength, 350);
+                    if (rVoid != null && (rVoid[0] == 0x64 || (rVoid.Length > 5 && rVoid[1] == 0x64)))
+                    {
+                        int off = rVoid[0] == 0x64 ? 0 : 1;
+                        if (off + 4 < rVoid.Length)
+                        {
+                            gotProtocol = true;
+                            byte status = rVoid[off + 4];
+                            int level = rVoid[off + 2] & 0x7F; // Bit 7 is mic-up mute flag
+                            if (status != 0 && level <= 100)
+                            {
+                                online = true;
+                                pct = level;
+                                charging = (status == 4 || status == 5);
+                                full = (charging && level >= 100);
+                            }
+                        }
+                    }
+
+                    // Protocol B: Corsair Bragi / Slipstream (Virtuoso, HS80, Dark Core: [0x08, 0x02, 0x0F])
+                    if (!gotProtocol && caps.OutputReportByteLength >= 16 && caps.InputReportByteLength >= 8)
+                    {
+                        byte[] pktBragi = new byte[caps.OutputReportByteLength];
+                        pktBragi[0] = 0x00; pktBragi[1] = 0x08; pktBragi[2] = 0x02; pktBragi[3] = 0x0F;
+                        byte[] rBragi = WriteReadOverlapped(h, pktBragi, caps.InputReportByteLength, 350);
+                        if (rBragi != null && rBragi.Length >= 6 && rBragi[1] == 0x02 && rBragi[2] == 0x00)
+                        {
+                            gotProtocol = true;
+                            int permille = rBragi[4] | (rBragi[5] << 8);
+                            if (permille > 0 && permille <= 1000)
+                            {
+                                online = true;
+                                pct = Math.Min(100, permille / 10);
+                                byte[] pktSt = new byte[caps.OutputReportByteLength];
+                                pktSt[0] = 0x00; pktSt[1] = 0x08; pktSt[2] = 0x02; pktSt[3] = 0x10;
+                                byte[] rSt = WriteReadOverlapped(h, pktSt, caps.InputReportByteLength, 300);
+                                if (rSt != null && rSt.Length >= 5 && rSt[1] == 0x02 && rSt[2] == 0x00)
+                                {
+                                    charging = (rSt[4] == 2);
+                                    full = (rSt[4] == 3);
+                                }
+                            }
+                        }
+                    }
+
+                    if (!gotProtocol) continue;
+                    seenPid.Add(attr.ProductID);
+
+                    string prod = ReadProductString(h);
+                    if (string.IsNullOrEmpty(prod)) prod = "Corsair Wireless";
+                    PeripheralKind kind = ClassifyKind(prod);
+                    if (kind == PeripheralKind.Generic) kind = PeripheralKind.Headset;
+                    string cap; double hrs;
+                    GuessSpecs(prod, kind, false, out cap, out hrs);
+                    string id = string.Format("corsair:{0:X4}:{1:X4}", attr.VendorID, attr.ProductID);
+
+                    var st = GetOrCreate(tracked, id, kind, prod, MakeShortName(prod, kind), true);
+                    st.ApplyReading(online, pct, charging, full, "2.4GHz", 0, hrs, cap);
+                    present.Add(id);
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
         // XInput Wireless Adapter Fallback (Xbox 2.4GHz Dongle Controllers)
         // -----------------------------------------------------------------
         private static void ScanXInputControllers(Dictionary<string, PeripheralState> tracked, HashSet<string> present)
@@ -931,6 +1265,29 @@ namespace BattTray
             }
             finally { NativeWin32.SetupDiDestroyDeviceInfoList(set); }
             return list;
+        }
+
+        private static byte[] ReadOnlyOverlapped(SafeFileHandle h, int inLen, int timeoutMs)
+        {
+            IntPtr rEvt = NativeWin32.CreateEvent(IntPtr.Zero, true, false, null);
+            try
+            {
+                byte[] inBuf = new byte[inLen];
+                var rOv = new NativeOverlapped { EventHandle = rEvt };
+                uint read;
+                if (!NativeWin32.ReadFile(h, inBuf, (uint)inBuf.Length, out read, ref rOv))
+                {
+                    if (Marshal.GetLastWin32Error() == 997 && NativeWin32.WaitForSingleObject(rEvt, (uint)timeoutMs) == 0)
+                    {
+                        NativeWin32.GetOverlappedResult(h, ref rOv, out read, false);
+                        return inBuf;
+                    }
+                    NativeWin32.CancelIo(h);
+                    return null;
+                }
+                return inBuf;
+            }
+            finally { NativeWin32.CloseHandle(rEvt); }
         }
 
         private static byte[] WriteReadOverlapped(SafeFileHandle h, byte[] outBuf, int inLen, int timeoutMs)

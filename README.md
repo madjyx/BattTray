@@ -53,6 +53,9 @@ BattTray automatically discovers and deduplicates multi-transport devices (prefe
 | **Razer Wireless HID** (`VID 0x1532`, 90-byte Feature Report `0x07/0x80`) | 2.4GHz HyperSpeed USB Dongle (+ BLE fallback) | Exact `0–100%`, charging state (`0x07/0x84`), Synapse Chroma-safe 4ms fast polling | Razer Basilisk V3 X HyperSpeed, Viper, DeathAdder, Naga, etc. |
 | **Logitech HID++ 2.0** (`VID 0x046D`, `0x1004` Unified Battery / `0x1000`) | BLE, LIGHTSPEED USB, Bolt, Unifying, Wired USB | Exact `0–100%`, live charging/full state | Logitech G515 LS TKL, G Pro X Superlight, G915, MX Master, etc. |
 | **HyperX Wireless HID** (`VID 0x03F0` / `0x0951`, `UP 0xFF13`, `0x66` cmds) | 2.4GHz USB Dongle | Connected state (`0x82`), exact `0–100%` + **live mV cell voltage** (`0x89`), charging (`0x8A`) | HyperX Cloud II Core Wireless, Cloud III Wireless, Cloud Alpha Wireless |
+| **Sony PlayStation HID** (`VID 0x054C`) | USB & Bluetooth HID | Battery level + charging/full state from raw input reports (`0x01`/`0x31`/`0x11`) | DualSense (`0x0CE6`), DualSense Edge (`0x0DF2`), DualShock 4 (`0x05C4`/`0x09CC`) |
+| **SteelSeries Wireless HID** (`VID 0x1038`) | 2.4GHz USB Dongle | Arctis Nova (`0xB0`) & Classic Arctis (`0x06/0x18`) battery + charging state | Arctis Nova 7 / 5 / Pro, Arctis 7 / 9 / 1 / Pro Wireless |
+| **Corsair Wireless HID** (`VID 0x1B1C`) | 2.4GHz USB Dongle | Void/HS70 (`0xC9/0x64`) & Bragi/Slipstream (`0x08/0x02/0x0F`) battery + charging | Corsair Void / Pro / Elite, HS70, HS80, Virtuoso, Dark Core |
 | **XInput Fallback** (`xinput1_4.dll`) | Xbox 2.4GHz Wireless Adapter | Battery level (`Empty / Low / Medium / Full`) & chemistry (`Alkaline / NiMH`) | Xbox Series / One controllers via USB dongle (deduplicated when on BLE) |
 
 ---
