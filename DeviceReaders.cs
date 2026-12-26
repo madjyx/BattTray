@@ -172,7 +172,7 @@ namespace BattTray
         {
             int p = DisplayPercent;
             if (p < 0) return string.Format("{0}: Asleep", ShortName);
-            string state = !Online ? "Asleep" : (Charging ? "Charging" : FormatHours() + " left");
+            string state = !Online ? "Asleep" : (Full ? "Full" : (Charging ? "Charging" : FormatHours() + " left"));
             string volt = (Online && VoltageMv > 0) ? string.Format(" · {0:0.00}V", VoltageMv / 1000.0) : "";
             return string.Format("{0}: {1}% ({2}{3})", ShortName, p, state, volt);
         }
@@ -355,6 +355,18 @@ namespace BattTray
             {
                 cap = isBle ? "1x AA (2800 mAh / 535h BLE)" : "1x AA (2800 mAh / 285h)";
                 hrs = isBle ? 535.0 : 285.0;
+                return;
+            }
+            if (n.Contains("viper v3 pro"))
+            {
+                cap = "Li-Ion (~95h @ 1kHz)";
+                hrs = 95.0;
+                return;
+            }
+            if (n.Contains("superlight 2"))
+            {
+                cap = "Li-Ion (~95h)";
+                hrs = 95.0;
                 return;
             }
             if (n.Contains("g515"))
@@ -694,6 +706,9 @@ namespace BattTray
             List<string> hidPaths, List<BtDevice> btDevices, HashSet<string> claimedBtKeys)
         {
             var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenDirectPid = new HashSet<ushort>();
+            var seenLogiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var path in hidPaths)
             {
                 string up = path.ToUpperInvariant();
@@ -707,6 +722,7 @@ namespace BattTray
                     if (h.IsInvalid) continue;
                     var attr = new NativeWin32.HIDD_ATTRIBUTES { Size = Marshal.SizeOf(typeof(NativeWin32.HIDD_ATTRIBUTES)) };
                     if (!NativeWin32.HidD_GetAttributes(h, ref attr) || attr.VendorID != 0x046D) continue;
+                    if (seenDirectPid.Contains(attr.ProductID)) continue;
 
                     IntPtr ppd;
                     NativeWin32.HIDP_CAPS caps;
@@ -718,88 +734,169 @@ namespace BattTray
                     if (caps.UsagePage != 0xFF43 && caps.UsagePage != 0xFF00) continue;
 
                     bool isBle = up.Contains("00001812");
-                    byte[] devIndices = isBle ? new byte[] { 0xFF } : new byte[] { 0xFF, 0x01, 0x02 };
 
-                    foreach (byte devIdx in devIndices)
+                    // 1) Try direct device index 0xFF first (BLE, wired USB, and single-device LIGHTSPEED).
+                    //    If 0xFF reports a battery, DO NOT probe receiver sub-slots 0x01..0x06 on this handle
+                    //    (direct USB/LIGHTSPEED devices echo responses for any devIdx, causing duplicates).
+                    int directSoc; bool directChg, directFull;
+                    if (TryQueryLogitechBattery(h, 0xFF, out directSoc, out directChg, out directFull))
                     {
-                        string id = devIdx == 0xFF
-                            ? string.Format("logi:{0:X4}:{1:X4}", attr.VendorID, attr.ProductID)
-                            : string.Format("logi:{0:X4}:{1:X4}:{2}", attr.VendorID, attr.ProductID, devIdx);
+                        seenDirectPid.Add(attr.ProductID);
+                        string id = string.Format("logi:{0:X4}:{1:X4}", attr.VendorID, attr.ProductID);
+                        if (!seenKeys.Contains(id))
+                        {
+                            string name = ResolveLogitechName(h, 0xFF, up, attr.ProductID, isBle, btDevices, claimedBtKeys);
+                            if (seenLogiNames.Add(name))
+                            {
+                                seenKeys.Add(id);
+                                PeripheralKind kind = ClassifyKind(name);
+                                if (kind == PeripheralKind.Generic) kind = PeripheralKind.Keyboard;
+                                string cap; double hrs;
+                                GuessSpecs(name, kind, isBle, out cap, out hrs);
+
+                                var st = GetOrCreate(tracked, id, kind, name, MakeShortName(name, kind), !isBle);
+                                st.ApplyReading(true, directSoc, directChg, directFull, isBle ? "BLE" : "LIGHTSPEED", 0, hrs, cap);
+                                present.Add(id);
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (isBle) continue;
+
+                    // 2) Only if 0xFF had no battery (multi-device Bolt / Unifying / LIGHTSPEED receiver),
+                    //    probe paired sub-device slots 0x01..0x06 and require exact devIdx echo match.
+                    for (byte devIdx = 1; devIdx <= 6; devIdx++)
+                    {
+                        string id = string.Format("logi:{0:X4}:{1:X4}:{2}", attr.VendorID, attr.ProductID, devIdx);
                         if (seenKeys.Contains(id)) continue;
 
-                        // Query 0x1004 Unified Battery
-                        int soc = -1; bool charging = false, full = false;
-                        byte[] req1 = new byte[20];
-                        req1[0] = 0x11; req1[1] = devIdx; req1[2] = 0x00; req1[3] = 0x0A; req1[4] = 0x10; req1[5] = 0x04;
-                        byte[] r1 = WriteReadOverlapped(h, req1, 20, 400);
-                        if (r1 != null && r1[0] == 0x11 && r1[4] != 0)
-                        {
-                            byte fIdx = r1[4];
-                            byte[] req2 = new byte[20];
-                            req2[0] = 0x11; req2[1] = devIdx; req2[2] = fIdx; req2[3] = 0x1A;
-                            byte[] r2 = WriteReadOverlapped(h, req2, 20, 400);
-                            if (r2 != null && r2[0] == 0x11 && r2[2] == fIdx && r2[4] <= 100)
-                            {
-                                soc = r2[4];
-                                byte cs = r2[6];
-                                charging = (cs == 1 || cs == 2 || cs == 4);
-                                full = (cs == 3);
-                            }
-                        }
+                        int soc; bool charging, full;
+                        if (!TryQueryLogitechBattery(h, devIdx, out soc, out charging, out full)) continue;
 
-                        // Fallback: 0x1000 Battery Status (older Logitech HID++ devices)
-                        if (soc < 0)
-                        {
-                            byte[] reqB = new byte[20];
-                            reqB[0] = 0x11; reqB[1] = devIdx; reqB[2] = 0x00; reqB[3] = 0x0B; reqB[4] = 0x10; reqB[5] = 0x00;
-                            byte[] rb1 = WriteReadOverlapped(h, reqB, 20, 350);
-                            if (rb1 != null && rb1[0] == 0x11 && rb1[4] != 0)
-                            {
-                                byte fIdx = rb1[4];
-                                byte[] reqB2 = new byte[20];
-                                reqB2[0] = 0x11; reqB2[1] = devIdx; reqB2[2] = fIdx; reqB2[3] = 0x0B;
-                                byte[] rb2 = WriteReadOverlapped(h, reqB2, 20, 350);
-                                if (rb2 != null && rb2[0] == 0x11 && rb2[2] == fIdx && rb2[4] <= 100)
-                                {
-                                    soc = rb2[4];
-                                    byte cs = rb2[6];
-                                    charging = (cs == 1 || cs == 2);
-                                    full = (cs == 3);
-                                }
-                            }
-                        }
+                        string name = ResolveLogitechName(h, devIdx, up, attr.ProductID, false, btDevices, claimedBtKeys);
+                        if (!seenLogiNames.Add(name)) continue;
 
-                        if (soc < 0) continue;
                         seenKeys.Add(id);
-
-                        // Resolve friendly name (match BLE MAC if BLE, else USB product string)
-                        string name = ReadProductString(h);
-                        if (isBle)
-                        {
-                            foreach (var bt in btDevices)
-                            {
-                                if (up.Contains(bt.Key))
-                                {
-                                    claimedBtKeys.Add(bt.Key);
-                                    if (!string.IsNullOrEmpty(bt.Name)) name = "Logitech " + bt.Name;
-                                    break;
-                                }
-                            }
-                        }
-                        if (string.IsNullOrEmpty(name))
-                            name = attr.ProductID == 0xB389 ? "Logitech G515 LS TKL" : "Logitech Wireless";
-
                         PeripheralKind kind = ClassifyKind(name);
-                        if (kind == PeripheralKind.Generic) kind = PeripheralKind.Keyboard;
+                        if (kind == PeripheralKind.Generic) kind = PeripheralKind.Mouse;
                         string cap; double hrs;
-                        GuessSpecs(name, kind, isBle, out cap, out hrs);
+                        GuessSpecs(name, kind, false, out cap, out hrs);
 
-                        var st = GetOrCreate(tracked, id, kind, name, MakeShortName(name, kind), !isBle);
-                        st.ApplyReading(true, soc, charging, full, isBle ? "BLE" : "LIGHTSPEED", 0, hrs, cap);
+                        var st = GetOrCreate(tracked, id, kind, name, MakeShortName(name, kind), true);
+                        st.ApplyReading(true, soc, charging, full, "LIGHTSPEED", 0, hrs, cap);
                         present.Add(id);
                     }
                 }
             }
+        }
+
+        private static bool TryQueryLogitechBattery(SafeFileHandle h, byte devIdx, out int soc, out bool charging, out bool full)
+        {
+            soc = -1; charging = false; full = false;
+
+            // Feature 0x1004: Unified Battery
+            byte[] req1 = new byte[20];
+            req1[0] = 0x11; req1[1] = devIdx; req1[2] = 0x00; req1[3] = 0x0A; req1[4] = 0x10; req1[5] = 0x04;
+            byte[] r1 = WriteReadOverlapped(h, req1, 20, 350);
+            if (r1 != null && r1[0] == 0x11 && r1[1] == devIdx && r1[2] == 0x00 && r1[4] != 0)
+            {
+                byte fIdx = r1[4];
+                byte[] req2 = new byte[20];
+                req2[0] = 0x11; req2[1] = devIdx; req2[2] = fIdx; req2[3] = 0x1A;
+                byte[] r2 = WriteReadOverlapped(h, req2, 20, 350);
+                if (r2 != null && r2[0] == 0x11 && r2[1] == devIdx && r2[2] == fIdx && r2[4] <= 100)
+                {
+                    soc = r2[4];
+                    byte cs = r2[6];
+                    charging = (cs == 1 || cs == 2 || cs == 4);
+                    full = (cs == 3);
+                    return true;
+                }
+            }
+
+            // Fallback Feature 0x1000: Battery Status (older HID++ 2.0 devices)
+            byte[] reqB = new byte[20];
+            reqB[0] = 0x11; reqB[1] = devIdx; reqB[2] = 0x00; reqB[3] = 0x0B; reqB[4] = 0x10; reqB[5] = 0x00;
+            byte[] rb1 = WriteReadOverlapped(h, reqB, 20, 300);
+            if (rb1 != null && rb1[0] == 0x11 && rb1[1] == devIdx && rb1[2] == 0x00 && rb1[4] != 0)
+            {
+                byte fIdx = rb1[4];
+                byte[] reqB2 = new byte[20];
+                reqB2[0] = 0x11; reqB2[1] = devIdx; reqB2[2] = fIdx; reqB2[3] = 0x0B;
+                byte[] rb2 = WriteReadOverlapped(h, reqB2, 20, 300);
+                if (rb2 != null && rb2[0] == 0x11 && rb2[1] == devIdx && rb2[2] == fIdx && rb2[4] <= 100)
+                {
+                    soc = rb2[4];
+                    byte cs = rb2[6];
+                    charging = (cs == 1 || cs == 2);
+                    full = (cs == 3);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string ResolveLogitechName(SafeFileHandle h, byte devIdx, string upperPath, ushort pid,
+            bool isBle, List<BtDevice> btDevices, HashSet<string> claimedBtKeys)
+        {
+            if (isBle)
+            {
+                foreach (var bt in btDevices)
+                {
+                    if (upperPath.Contains(bt.Key))
+                    {
+                        claimedBtKeys.Add(bt.Key);
+                        if (!string.IsNullOrEmpty(bt.Name))
+                            return bt.Name.StartsWith("Logitech", StringComparison.OrdinalIgnoreCase) ? bt.Name : "Logitech " + bt.Name;
+                        break;
+                    }
+                }
+            }
+
+            // Query HID++ 2.0 Feature 0x0005 (GetDeviceName) so multi-device receivers report exact device names
+            string hidppName = TryQueryLogitechDeviceName(h, devIdx);
+            if (!string.IsNullOrEmpty(hidppName))
+                return hidppName.StartsWith("Logitech", StringComparison.OrdinalIgnoreCase) ? hidppName : "Logitech " + hidppName;
+
+            string prod = ReadProductString(h);
+            if (!string.IsNullOrEmpty(prod)) return prod;
+            return pid == 0xB389 ? "Logitech G515 LS TKL" : "Logitech Wireless";
+        }
+
+        private static string TryQueryLogitechDeviceName(SafeFileHandle h, byte devIdx)
+        {
+            byte[] req = new byte[20];
+            req[0] = 0x11; req[1] = devIdx; req[2] = 0x00; req[3] = 0x0C; req[4] = 0x00; req[5] = 0x05;
+            byte[] r = WriteReadOverlapped(h, req, 20, 250);
+            if (r == null || r[0] != 0x11 || r[1] != devIdx || r[2] != 0x00 || r[4] == 0) return null;
+
+            byte fIdx = r[4];
+            byte[] reqLen = new byte[20];
+            reqLen[0] = 0x11; reqLen[1] = devIdx; reqLen[2] = fIdx; reqLen[3] = 0x0C; // func 0: getCount
+            byte[] rLen = WriteReadOverlapped(h, reqLen, 20, 250);
+            if (rLen == null || rLen[0] != 0x11 || rLen[1] != devIdx || rLen[2] != fIdx) return null;
+            int totalLen = Math.Min(48, (int)rLen[4]);
+            if (totalLen <= 0) return null;
+
+            var sb = new StringBuilder(totalLen);
+            for (int off = 0; off < totalLen; off += 16)
+            {
+                byte[] reqChunk = new byte[20];
+                reqChunk[0] = 0x11; reqChunk[1] = devIdx; reqChunk[2] = fIdx; reqChunk[3] = 0x1C; // func 1: getName
+                reqChunk[4] = (byte)off;
+                byte[] rc = WriteReadOverlapped(h, reqChunk, 20, 250);
+                if (rc == null || rc[0] != 0x11 || rc[1] != devIdx || rc[2] != fIdx) break;
+                int take = Math.Min(16, totalLen - off);
+                for (int k = 0; k < take; k++)
+                {
+                    byte ch = rc[4 + k];
+                    if (ch == 0) break;
+                    if (ch >= 32 && ch < 127) sb.Append((char)ch);
+                }
+            }
+            return sb.ToString().Trim();
         }
 
         // -----------------------------------------------------------------
